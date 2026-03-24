@@ -25,19 +25,22 @@ interface OAuthConfig {
 interface TokenResponse {
   access_token: string;
   refresh_token: string;
+  id_token?: string;
   expires_in: number;
   expires_at?: number;
   token_type: string;
   scope?: string;
+  account_id?: string;
 }
 
-// Default Configuration
+// Default Configuration - Using official OpenAI Codex OAuth settings
+// Reference: https://github.com/EvanZhouDev/openai-oauth
 const DEFAULT_CONFIG: OAuthConfig = {
-  clientId: process.env.OPENAI_CLIENT_ID || 'pdlDIXlOjMj3wXKn7REtKKiV0LXDGUJX',
+  clientId: process.env.OPENAI_CLIENT_ID || 'app_EMoamEEZ73f0CkXaXp7hrann',
   authorizationUrl: 'https://auth.openai.com/authorize',
   tokenUrl: 'https://auth.openai.com/oauth/token',
   redirectPort: 8765,
-  scope: 'openid profile email'
+  scope: 'openid profile email offline_access'
 };
 
 // Token storage path
@@ -205,15 +208,15 @@ export class OpenAICodexAuth {
     const response = await fetch(this.config.tokenUrl, {
       method: 'POST',
       headers: {
-        'Content-Type': 'application/x-www-form-urlencoded'
+        'Content-Type': 'application/json'
       },
-      body: new URLSearchParams({
+      body: JSON.stringify({
         grant_type: 'authorization_code',
         code,
         redirect_uri: `http://localhost:${this.config.redirectPort}/callback`,
         client_id: this.config.clientId,
         code_verifier: this.pkceVerifier || ''
-      }).toString()
+      })
     });
 
     if (!response.ok) {
@@ -234,13 +237,14 @@ export class OpenAICodexAuth {
     const response = await fetch(this.config.tokenUrl, {
       method: 'POST',
       headers: {
-        'Content-Type': 'application/x-www-form-urlencoded'
+        'Content-Type': 'application/json'
       },
-      body: new URLSearchParams({
+      body: JSON.stringify({
         grant_type: 'refresh_token',
         refresh_token: this.tokens.refresh_token,
-        client_id: this.config.clientId
-      }).toString()
+        client_id: this.config.clientId,
+        scope: this.config.scope
+      })
     });
 
     if (!response.ok) {
@@ -292,6 +296,43 @@ export class OpenAICodexAuth {
       authenticated: this.isAuthenticated(),
       expiresAt: this.tokens.expires_at ? new Date(this.tokens.expires_at) : undefined
     };
+  }
+
+  /**
+   * Extract account ID from ID token or stored tokens
+   * The account ID is required for ChatGPT Codex API calls
+   */
+  getAccountId(): string | undefined {
+    if (this.tokens?.account_id) {
+      return this.tokens.account_id;
+    }
+    
+    // Try to extract from ID token
+    if (this.tokens?.id_token) {
+      try {
+        const claims = this.parseJwtClaims(this.tokens.id_token);
+        const authClaim = claims?.['https://api.openai.com/auth'] as Record<string, unknown> | undefined;
+        if (authClaim?.chatgpt_account_id) {
+          return authClaim.chatgpt_account_id as string;
+        }
+      } catch {
+        // Ignore parsing errors
+      }
+    }
+    
+    return undefined;
+  }
+
+  private parseJwtClaims(token: string): Record<string, unknown> | undefined {
+    try {
+      const parts = token.split('.');
+      if (parts.length !== 3) return undefined;
+      
+      const payload = Buffer.from(parts[1]!, 'base64url').toString('utf-8');
+      return JSON.parse(payload) as Record<string, unknown>;
+    } catch {
+      return undefined;
+    }
   }
 }
 

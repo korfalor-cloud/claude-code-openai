@@ -87,7 +87,8 @@ function transformContent(content: string | ContentBlock[]): string {
 
 export class OpenAIClient {
   private auth: OpenAICodexAuth;
-  private baseUrl: string = 'https://api.openai.com/v1';
+  // Use ChatGPT Codex backend API for subscription-based access
+  private baseUrl: string = 'https://chatgpt.com/backend-api/codex';
 
   constructor(auth: OpenAICodexAuth) {
     this.auth = auth;
@@ -95,14 +96,22 @@ export class OpenAIClient {
 
   async createMessage(params: CreateMessageParams): Promise<CreateMessageResponse> {
     const accessToken = await this.auth.getAccessToken();
+    const accountId = this.auth.getAccountId();
     const openaiParams = this.transformParams(params);
     
-    const response = await fetch(`${this.baseUrl}/chat/completions`, {
+    const headers: Record<string, string> = {
+      'Authorization': `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+      'OpenAI-Beta': 'responses=experimental'
+    };
+    
+    if (accountId) {
+      headers['chatgpt-account-id'] = accountId;
+    }
+
+    const response = await fetch(`${this.baseUrl}/responses`, {
       method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${accessToken}`,
-        'Content-Type': 'application/json'
-      },
+      headers,
       body: JSON.stringify(openaiParams)
     });
 
