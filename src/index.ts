@@ -37,9 +37,7 @@ export class ClaudeCodeOpenAI {
 
   constructor(config: Partial<Config> = {}) {
     this.config = { ...DEFAULT_CONFIG, ...config };
-    this.auth = new OpenAICodexAuth(
-      this.config.clientId ? { clientId: this.config.clientId } : {}
-    );
+    this.auth = new OpenAICodexAuth();
     this.client = new OpenAIClient(this.auth);
   }
 

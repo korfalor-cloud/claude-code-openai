@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 /**
  * Claude Code OpenAI - CLI Entry Point
+ * 
+ * A modified Claude Code CLI that uses OpenAI ChatGPT Codex OAuth
+ * for authentication with ChatGPT Plus/Pro subscriptions.
  */
 
-import * as readline from 'readline';
-import { ClaudeCodeOpenAI, getClient, resetClient, CreateMessageResponse } from './index.js';
+import { OpenAICodexAuth } from './auth/openai-codex-auth.js';
+import { OpenAIClient } from './api/openai-client.js';
 
-// CLI colors
+// Colors for terminal output
 const colors = {
   reset: '\x1b[0m',
   bright: '\x1b[1m',
-  dim: '\x1b[2m',
   red: '\x1b[31m',
   green: '\x1b[32m',
   yellow: '\x1b[33m',
@@ -18,286 +20,236 @@ const colors = {
   cyan: '\x1b[36m'
 };
 
-// ASCII Banner
-const BANNER = `
-${colors.cyan}╔════════════════════════════════════════════════════════════════╗
-║                                                                ║
-║   ${colors.bright}Claude Code OpenAI${colors.reset}${colors.cyan} - Modified CLI with Codex OAuth     ║
-║                                                                ║
-╚════════════════════════════════════════════════════════════════╝${colors.reset}
-`;
-
-// Parse command line arguments
-function parseArgs(): { command: string; args: string[]; flags: Record<string, unknown> } {
-  const args = process.argv.slice(2);
-  const flags: Record<string, unknown> = {};
-  const positional: string[] = [];
-
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    
-    if (arg.startsWith('--')) {
-      const [key, value] = arg.slice(2).split('=');
-      if (value !== undefined) {
-        flags[key] = value;
-      } else if (args[i + 1] && !args[i + 1].startsWith('-')) {
-        flags[key] = args[++i];
-      } else {
-        flags[key] = true;
-      }
-    } else if (arg.startsWith('-')) {
-      flags[arg.slice(1)] = true;
-    } else {
-      positional.push(arg);
-    }
-  }
-
-  return {
-    command: positional[0] || 'interactive',
-    args: positional.slice(1),
-    flags
-  };
-}
-
-// Print help
-function printHelp(): void {
+function printUsage(): void {
   console.log(`
-${colors.bright}Claude Code OpenAI${colors.reset} - Modified CLI with OpenAI Codex OAuth
+${colors.bright}${colors.cyan}Claude Code OpenAI${colors.reset}
+A modified Claude Code CLI with OpenAI Codex OAuth support
 
-${colors.bright}Usage:${colors.reset}
-  claude-openai [options]
-  claude-openai <command> [options]
+${colors.bright}USAGE:${colors.reset}
+  claude-openai [COMMAND] [OPTIONS]
 
-${colors.bright}Commands:${colors.reset}
-  interactive    Start interactive chat mode (default)
-  auth           Manage authentication
-  help           Show this help message
+${colors.bright}COMMANDS:${colors.reset}
+  auth --login      Login with OpenAI ChatGPT account
+  auth --status     Check authentication status
+  auth --logout     Logout and clear stored tokens
+  chat              Start interactive chat session
+  --help            Show this help message
 
-${colors.bright}Authentication Options:${colors.reset}
-  --login          Start OAuth login flow
-  --logout         Clear stored credentials
-  --status         Show authentication status
+${colors.bright}EXAMPLES:${colors.reset}
+  # Login with ChatGPT account
+  claude-openai auth --login
 
-${colors.bright}Configuration Options:${colors.reset}
-  --model <name>   Set default model
-  --verbose        Enable verbose logging
+  # Check authentication status
+  claude-openai auth --status
 
-${colors.bright}Examples:${colors.reset}
-  claude-openai                        Start interactive mode
-  claude-openai --login                Login with ChatGPT subscription
-  claude-openai "fix the bug in app.js"  Run single prompt
+  # Start interactive chat
+  claude-openai chat
 
-${colors.bright}Environment Variables:${colors.reset}
-  OPENAI_CLIENT_ID    Custom OAuth client ID
+${colors.bright}AUTH FILE:${colors.reset}
+  Tokens are stored in: ~/.codex/auth.json
+  
+${colors.bright}ENVIRONMENT VARIABLES:${colors.reset}
+  OPENAI_CLIENT_ID    Override OAuth client ID
+  CODEX_HOME          Custom auth file location
+
+${colors.bright}REQUIREMENTS:${colors.reset}
+  - Active ChatGPT Plus or Pro subscription
+  - OpenAI account in good standing
 `);
 }
 
-// Interactive chat loop
-async function interactiveChat(client: ClaudeCodeOpenAI): Promise<void> {
+function printError(message: string): void {
+  console.error(`\n${colors.red}❌ Error: ${message}${colors.reset}\n`);
+}
+
+function printSuccess(message: string): void {
+  console.log(`\n${colors.green}${message}${colors.reset}\n`);
+}
+
+function printInfo(message: string): void {
+  console.log(`${colors.cyan}${message}${colors.reset}`);
+}
+
+/**
+ * Handle authentication commands
+ */
+async function handleAuth(args: string[]): Promise<void> {
+  const auth = new OpenAICodexAuth();
+  
+  if (args.includes('--login') || args.includes('-l')) {
+    try {
+      // Check if already authenticated
+      if (auth.isAuthenticated()) {
+        printInfo('Already authenticated. Checking token validity...');
+      }
+      
+      await auth.login();
+      
+      const status = auth.getStatus();
+      if (status.accountId) {
+        printSuccess(`✅ Successfully authenticated!`);
+        console.log(`   Account ID: ${status.accountId}`);
+        if (status.expiresAt) {
+          console.log(`   Token expires: ${status.expiresAt.toLocaleString()}`);
+        }
+      }
+    } catch (error) {
+      printError(error instanceof Error ? error.message : 'Authentication failed');
+      process.exit(1);
+    }
+  } else if (args.includes('--status') || args.includes('-s')) {
+    try {
+      const status = auth.getStatus();
+      
+      if (status.authenticated) {
+        printSuccess('✅ Authenticated');
+        if (status.accountId) {
+          console.log(`   Account ID: ${status.accountId}`);
+        }
+        if (status.expiresAt) {
+          const isExpired = status.expiresAt < new Date();
+          const timeLeft = status.expiresAt.getTime() - Date.now();
+          const hoursLeft = Math.floor(timeLeft / (1000 * 60 * 60));
+          const minsLeft = Math.floor((timeLeft % (1000 * 60 * 60)) / (1000 * 60));
+          
+          if (isExpired) {
+            console.log(`   ${colors.red}Token expired: ${status.expiresAt.toLocaleString()}${colors.reset}`);
+          } else {
+            console.log(`   Token expires: ${status.expiresAt.toLocaleString()}`);
+            console.log(`   Time remaining: ${hoursLeft}h ${minsLeft}m`);
+          }
+        }
+      } else {
+        printInfo('❌ Not authenticated');
+        console.log('\n   Run `claude-openai auth --login` to authenticate.\n');
+      }
+    } catch (error) {
+      printError(error instanceof Error ? error.message : 'Failed to check status');
+    }
+  } else if (args.includes('--logout')) {
+    try {
+      auth.logout();
+      printSuccess('✅ Logged out successfully');
+    } catch (error) {
+      printError(error instanceof Error ? error.message : 'Logout failed');
+    }
+  } else {
+    console.log(`
+${colors.bright}Authentication Commands:${colors.reset}
+
+  --login, -l     Login with OpenAI ChatGPT account
+  --status, -s    Check authentication status
+  --logout        Logout and clear stored tokens
+`);
+  }
+}
+
+/**
+ * Start interactive chat
+ */
+async function startChat(): Promise<void> {
+  const auth = new OpenAICodexAuth();
+  
+  // Check authentication
+  if (!auth.isAuthenticated()) {
+    printError('Not authenticated. Run `claude-openai auth --login` first.');
+    process.exit(1);
+  }
+  
+  const client = new OpenAIClient(auth);
+  const status = auth.getStatus();
+  
+  console.log(`\n${colors.bright}${colors.cyan}═══════════════════════════════════════${colors.reset}`);
+  console.log(`${colors.bright}  Claude Code OpenAI - Interactive Chat${colors.reset}`);
+  console.log(`${colors.bright}${colors.cyan}═══════════════════════════════════════${colors.reset}`);
+  console.log(`\n  Account: ${status.accountId || 'Unknown'}`);
+  console.log(`  Model: gpt-4o (via ChatGPT subscription)`);
+  console.log(`\n  Type your message and press Enter to send.`);
+  console.log(`  Type 'exit', 'quit', or press Ctrl+C to exit.\n`);
+  
+  // Simple REPL
+  const readline = await import('readline');
   const rl = readline.createInterface({
     input: process.stdin,
     output: process.stdout
   });
-
-  console.log(`\n${colors.green}✅ Ready!${colors.reset} Type your message and press Enter.`);
-  console.log(`${colors.dim}Type /help for commands, /exit to quit.${colors.reset}\n`);
-
-  const conversationHistory: Array<{ role: 'user' | 'assistant'; content: string }> = [];
-
-  const prompt = (query: string): Promise<string> => {
-    return new Promise(resolve => rl.question(query, resolve));
+  
+  const messages: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+  
+  const prompt = () => {
+    rl.question(`${colors.green}You: ${colors.reset}`, async (input) => {
+      const trimmed = input.trim();
+      
+      if (['exit', 'quit', 'q'].includes(trimmed.toLowerCase())) {
+        console.log(`\n${colors.cyan}Goodbye!${colors.reset}\n`);
+        rl.close();
+        return;
+      }
+      
+      if (!trimmed) {
+        prompt();
+        return;
+      }
+      
+      try {
+        messages.push({ role: 'user', content: trimmed });
+        
+        process.stdout.write(`${colors.yellow}Assistant: ${colors.reset}`);
+        
+        const response = await client.createMessage({
+          model: 'claude-3-5-sonnet-20241022',
+          max_tokens: 4096,
+          messages: messages.map(m => ({ ...m, content: m.content as string | never[] }))
+        });
+        
+        const text = response.content
+          .filter(b => b.type === 'text')
+          .map(b => b.text)
+          .join('\n');
+        
+        console.log(text);
+        
+        messages.push({ role: 'assistant', content: text });
+      } catch (error) {
+        printError(error instanceof Error ? error.message : 'Request failed');
+      }
+      
+      prompt();
+    });
   };
-
-  while (true) {
-    const input = await prompt(`${colors.cyan}➤${colors.reset} `);
-    const trimmed = input.trim();
-    
-    if (!trimmed) continue;
-
-    // Handle commands
-    if (trimmed.startsWith('/')) {
-      const [cmd, ...cmdArgs] = trimmed.slice(1).split(' ');
-      
-      switch (cmd.toLowerCase()) {
-        case 'exit':
-        case 'quit':
-          console.log(`\n${colors.dim}Goodbye!${colors.reset}`);
-          rl.close();
-          return;
-        
-        case 'help':
-          console.log(`
-${colors.bright}Commands:${colors.reset}
-  /help      Show this help
-  /status    Show connection status
-  /clear     Clear conversation history
-  /model     Change model
-  /exit      Exit the program
-`);
-          break;
-        
-        case 'status':
-          const status = client.getStatus();
-          console.log(`
-${colors.bright}Status:${colors.reset}
-  Authenticated: ${status.authenticated ? `${colors.green}Yes${colors.reset}` : `${colors.red}No${colors.reset}`}
-  Provider: ${status.provider}
-  Model: ${status.model}
-  ${status.expiresAt ? `Token expires: ${status.expiresAt.toLocaleString()}` : ''}
-`);
-          break;
-        
-        case 'clear':
-          conversationHistory.length = 0;
-          console.log(`${colors.dim}Conversation history cleared.${colors.reset}`);
-          break;
-        
-        case 'model':
-          if (cmdArgs[0]) {
-            client.setConfig({ model: cmdArgs[0] });
-            console.log(`${colors.dim}Model changed to: ${cmdArgs[0]}${colors.reset}`);
-          } else {
-            console.log(`Current model: ${client.getConfig().model}`);
-          }
-          break;
-        
-        default:
-          console.log(`${colors.red}Unknown command: /${cmd}${colors.reset}`);
-      }
-      continue;
-    }
-
-    // Send message to AI
-    conversationHistory.push({ role: 'user', content: trimmed });
-
-    try {
-      process.stdout.write(`${colors.yellow}◇${colors.reset} `);
-      
-      const response = await client.createMessage({
-        model: client.getConfig().model,
-        max_tokens: 4096,
-        messages: conversationHistory.map(m => ({
-          role: m.role,
-          content: m.content
-        }))
-      });
-
-      // Extract text content
-      let responseText = '';
-      if (typeof response.content === 'string') {
-        responseText = response.content;
-      } else if (Array.isArray(response.content)) {
-        responseText = response.content
-          .filter(block => block.type === 'text')
-          .map(block => block.text || '')
-          .join('');
-      }
-
-      console.log(responseText);
-      console.log();
-      
-      // Add to history
-      conversationHistory.push({ role: 'assistant', content: responseText });
-
-    } catch (error) {
-      console.error(`\n${colors.red}Error: ${error instanceof Error ? error.message : String(error)}${colors.reset}\n`);
-    }
-  }
-}
-
-// Run authentication flow
-async function handleAuth(flags: Record<string, unknown>): Promise<void> {
-  const client = getClient();
   
-  if (flags.login) {
-    console.log(`${colors.cyan}🔐 Starting OAuth login...${colors.reset}\n`);
-    await client.initialize();
-    const status = client.getStatus();
-    console.log(`\n${colors.green}✅ Authentication successful!${colors.reset}`);
-    if (status.expiresAt) {
-      console.log(`   Token expires: ${status.expiresAt.toLocaleString()}`);
-    }
-  } else if (flags.logout) {
-    client.logout();
-  } else if (flags.status) {
-    await client.initialize();
-    const status = client.getStatus();
-    console.log(`
-${colors.bright}Authentication Status:${colors.reset}
-  Authenticated: ${status.authenticated ? `${colors.green}Yes${colors.reset}` : `${colors.red}No${colors.reset}`}
-  Provider: ${status.provider}
-  Model: ${status.model}
-  ${status.expiresAt ? `Token expires: ${status.expiresAt.toLocaleString()}` : ''}
-`);
-  } else {
-    console.log(`${colors.yellow}Usage: claude-openai auth --login|--logout|--status${colors.reset}`);
-  }
+  prompt();
 }
 
-// Main entry point
+/**
+ * Main entry point
+ */
 async function main(): Promise<void> {
-  const { command, args, flags } = parseArgs();
+  const args = process.argv.slice(2);
   
-  console.log(BANNER);
-  
-  // Handle help
-  if (flags.help || flags.h || command === 'help') {
-    printHelp();
+  if (args.length === 0 || args.includes('--help') || args.includes('-h')) {
+    printUsage();
     return;
   }
   
-  // Handle auth commands
-  if (flags.login || flags.logout || flags.status || command === 'auth') {
-    await handleAuth(flags);
-    return;
+  const command = args[0];
+  
+  switch (command) {
+    case 'auth':
+      await handleAuth(args.slice(1));
+      break;
+    case 'chat':
+      await startChat();
+      break;
+    default:
+      printError(`Unknown command: ${command}`);
+      printUsage();
+      process.exit(1);
   }
-  
-  // Initialize client
-  const client = getClient({
-    model: flags.model as string,
-    verbose: flags.verbose as boolean
-  });
-  
-  try {
-    await client.initialize();
-  } catch (error) {
-    console.error(`${colors.red}Error: ${error instanceof Error ? error.message : String(error)}${colors.reset}`);
-    process.exit(1);
-  }
-  
-  // Handle single prompt
-  if (args.length > 0 || command !== 'interactive') {
-    const prompt = args.length > 0 ? args.join(' ') : command;
-    
-    if (prompt && prompt !== 'interactive') {
-      console.log(`${colors.cyan}➤${colors.reset} ${prompt}`);
-      process.stdout.write(`${colors.yellow}◇${colors.reset} `);
-      
-      const response = await client.createMessage({
-        model: client.getConfig().model,
-        max_tokens: 4096,
-        messages: [{ role: 'user', content: prompt }]
-      });
-      
-      if (typeof response.content === 'string') {
-        console.log(response.content);
-      } else if (Array.isArray(response.content)) {
-        console.log(response.content
-          .filter(block => block.type === 'text')
-          .map(block => block.text || '')
-          .join(''));
-      }
-      console.log();
-      return;
-    }
-  }
-  
-  // Interactive mode
-  await interactiveChat(client);
 }
 
 // Run main
-main().catch(error => {
-  console.error(`${colors.red}Fatal error: ${error.message}${colors.reset}`);
+main().catch((error) => {
+  printError(error instanceof Error ? error.message : 'Unexpected error');
   process.exit(1);
 });

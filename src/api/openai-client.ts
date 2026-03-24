@@ -1,15 +1,15 @@
 /**
- * OpenAI API Client for Claude Code Compatibility
+ * OpenAI Codex API Client
  * 
- * This module provides an API client that mimics the Anthropic SDK interface
- * while using OpenAI's API under the hood.
+ * Compatible with ChatGPT Plus/Pro subscriptions via OAuth
+ * Uses the Codex backend API: https://chatgpt.com/backend-api/codex
  */
 
 import { OpenAICodexAuth } from '../auth/openai-codex-auth.js';
 
-// Type definitions
+// Type definitions for Claude Code compatibility
 interface Message {
-  role: 'user' | 'assistant';
+  role: 'user' | 'assistant' | 'system';
   content: string | ContentBlock[];
 }
 
@@ -59,105 +59,154 @@ interface CreateMessageResponse {
   };
 }
 
-// Model mapping
+// API Configuration
+const CODEX_API_BASE = 'https://chatgpt.com/backend-api/codex';
+
+// Model mapping (Claude models -> GPT models)
 const MODEL_MAP: Record<string, string> = {
-  'claude-3-7-sonnet-20250219': 'gpt-4-turbo',
-  'claude-3-5-sonnet-20241022': 'gpt-4-turbo',
-  'claude-3-5-sonnet-20240620': 'gpt-4-turbo',
-  'claude-3-5-haiku-20241022': 'gpt-3.5-turbo',
-  'claude-3-opus-20240229': 'gpt-4o',
-  'claude-3-sonnet-20240229': 'gpt-4-turbo',
-  'claude-3-haiku-20240307': 'gpt-3.5-turbo'
+  'claude-3-7-sonnet-20250219': 'gpt-4o',
+  'claude-3-5-sonnet-20241022': 'gpt-4o',
+  'claude-3-5-sonnet-20240620': 'gpt-4o',
+  'claude-3-5-haiku-20241022': 'gpt-4o-mini',
+  'claude-3-opus-20240229': 'o1',
+  'claude-3-sonnet-20240229': 'gpt-4o',
+  'claude-3-haiku-20240307': 'gpt-4o-mini'
 };
 
-function transformContent(content: string | ContentBlock[]): string {
-  if (typeof content === 'string') return content;
+/**
+ * Transform content blocks to text for API
+ */
+function contentToText(content: string | ContentBlock[]): string {
+  if (typeof content === 'string') {
+    return content;
+  }
   
   return content.map(block => {
-    if (block.type === 'text') return block.text || '';
-    if (block.type === 'tool_use') {
-      return `[TOOL: ${block.name}]\n${JSON.stringify(block.input, null, 2)}`;
+    switch (block.type) {
+      case 'text':
+        return block.text || '';
+      case 'tool_use':
+        return `[TOOL_CALL: ${block.name}]\n${JSON.stringify(block.input, null, 2)}`;
+      case 'tool_result':
+        return `[TOOL_RESULT: ${block.tool_use_id}]\n${block.content || ''}`;
+      default:
+        return '';
     }
-    if (block.type === 'tool_result') {
-      return `[RESULT]\n${block.content || ''}`;
-    }
-    return '';
   }).join('\n\n');
 }
 
+/**
+ * OpenAI Codex API Client
+ */
 export class OpenAIClient {
   private auth: OpenAICodexAuth;
-  // Use ChatGPT Codex backend API for subscription-based access
-  private baseUrl: string = 'https://chatgpt.com/backend-api/codex';
+  private baseUrl: string;
 
-  constructor(auth: OpenAICodexAuth) {
+  constructor(auth: OpenAICodexAuth, baseUrl?: string) {
     this.auth = auth;
+    this.baseUrl = baseUrl || CODEX_API_BASE;
   }
 
+  /**
+   * Create a message (Claude SDK compatible interface)
+   */
   async createMessage(params: CreateMessageParams): Promise<CreateMessageResponse> {
     const accessToken = await this.auth.getAccessToken();
     const accountId = this.auth.getAccountId();
-    const openaiParams = this.transformParams(params);
     
+    // Transform to OpenAI format
+    const messages = this.transformMessages(params);
+    const model = MODEL_MAP[params.model] || params.model;
+    
+    // Build request body
+    const requestBody: Record<string, unknown> = {
+      model,
+      messages,
+      max_output_tokens: params.max_tokens,
+      temperature: params.temperature ?? 0.7,
+      stream: false
+    };
+    
+    // Build headers
     const headers: Record<string, string> = {
       'Authorization': `Bearer ${accessToken}`,
       'Content-Type': 'application/json',
+      'Accept': 'application/json',
       'OpenAI-Beta': 'responses=experimental'
     };
     
     if (accountId) {
       headers['chatgpt-account-id'] = accountId;
     }
-
+    
+    // Make API request
     const response = await fetch(`${this.baseUrl}/responses`, {
       method: 'POST',
       headers,
-      body: JSON.stringify(openaiParams)
+      body: JSON.stringify(requestBody)
     });
-
+    
     if (!response.ok) {
-      const error = await response.text();
-      throw new Error(`OpenAI API error: ${response.status} - ${error}`);
+      const errorText = await response.text();
+      let errorMsg = `OpenAI API error: ${response.status}`;
+      
+      try {
+        const errorJson = JSON.parse(errorText);
+        errorMsg += ` - ${errorJson.error?.message || errorJson.message || errorText}`;
+      } catch {
+        errorMsg += ` - ${errorText}`;
+      }
+      
+      throw new Error(errorMsg);
     }
-
-    const openaiResponse = await response.json() as Record<string, unknown>;
-    return this.transformResponse(openaiResponse, params.model);
+    
+    // Parse response
+    const responseData = await response.json() as Record<string, unknown>;
+    
+    return this.transformResponse(responseData, params.model);
   }
 
-  private transformParams(params: CreateMessageParams): Record<string, unknown> {
+  /**
+   * Transform messages from Claude format to OpenAI format
+   */
+  private transformMessages(params: CreateMessageParams): Array<{ role: string; content: string }> {
     const messages: Array<{ role: string; content: string }> = [];
     
+    // Add system message if present
     if (params.system) {
       messages.push({
         role: 'system',
         content: this.adaptSystemPrompt(params.system)
       });
     }
-
+    
+    // Add conversation messages
     for (const msg of params.messages) {
       messages.push({
         role: msg.role,
-        content: transformContent(msg.content)
+        content: contentToText(msg.content)
       });
     }
-
-    const model = MODEL_MAP[params.model] || params.model;
-
-    return {
-      model,
-      messages,
-      temperature: params.temperature ?? 0.7,
-      max_tokens: params.max_tokens,
-      stream: false
-    };
+    
+    return messages;
   }
 
-  private adaptSystemPrompt(systemPrompt: string): string {
-    return systemPrompt + `
+  /**
+   * Adapt system prompt for OpenAI models
+   */
+  private adaptSystemPrompt(prompt: string): string {
+    return `${prompt}
 
-IMPORTANT: Be concise and direct. Think step-by-step for complex tasks. Use absolute file paths when mentioning files.`;
+IMPORTANT INSTRUCTIONS:
+- Be concise and direct in your responses
+- Think step-by-step for complex tasks
+- Use absolute file paths when mentioning files
+- Follow the user's instructions precisely`;
   }
 
+  /**
+   * Transform OpenAI response to Claude format
+   */
   private transformResponse(
     openaiResponse: Record<string, unknown>,
     originalModel: string
@@ -167,24 +216,35 @@ IMPORTANT: Be concise and direct. Think step-by-step for complex tasks. Use abso
     const message = choice?.message as Record<string, unknown> | undefined;
     
     const content: ContentBlock[] = [];
-
+    
     if (message?.content) {
       content.push({
         type: 'text',
         text: message.content as string
       });
     }
-
+    
+    // Map finish reason
     const finishReason = choice?.finish_reason as string;
     let stopReason: 'end_turn' | 'max_tokens' | 'stop_sequence' | 'tool_use' = 'end_turn';
-    if (finishReason === 'length') {
-      stopReason = 'max_tokens';
+    
+    switch (finishReason) {
+      case 'length':
+        stopReason = 'max_tokens';
+        break;
+      case 'tool_calls':
+        stopReason = 'tool_use';
+        break;
+      case 'stop':
+        stopReason = 'end_turn';
+        break;
     }
-
-    const usage = openaiResponse.usage as { prompt_tokens: number; completion_tokens: number } | undefined;
-
+    
+    // Extract usage
+    const usage = openaiResponse.usage as { prompt_tokens?: number; completion_tokens?: number } | undefined;
+    
     return {
-      id: openaiResponse.id as string,
+      id: openaiResponse.id as string || `msg_${Date.now()}`,
       type: 'message',
       role: 'assistant',
       content,
@@ -198,4 +258,4 @@ IMPORTANT: Be concise and direct. Think step-by-step for complex tasks. Use abso
   }
 }
 
-export { Message, ContentBlock, Tool, CreateMessageParams, CreateMessageResponse };
+export { Message, ContentBlock, Tool, CreateMessageParams, CreateMessageResponse, CODEX_API_BASE };

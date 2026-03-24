@@ -1,26 +1,21 @@
 # Claude Code OpenAI
 
-A modified version of the Anthropic Claude Code CLI that supports **OpenAI Codex OAuth authentication**, allowing you to use your ChatGPT Plus/Pro subscription instead of requiring an Anthropic API key.
-
-> ⚠️ **Disclaimer**: This project is for educational and research purposes. Use at your own risk. See [Legal Considerations](#legal-considerations).
+A modified Claude Code CLI that uses **OpenAI ChatGPT Codex OAuth** authentication, allowing you to use your ChatGPT Plus/Pro subscription.
 
 ## Features
 
-- 🔐 **OpenAI Codex OAuth** - Authenticate with your existing ChatGPT subscription
-- 🔄 **Claude Code Compatibility** - Preserves the Claude Code tool ecosystem and UX
-- 🤖 **Multi-Model Support** - Use GPT-4 Turbo, GPT-4o, or GPT-3.5 Turbo
-- 🛠️ **Tool Orchestration** - Maintains tool calling for bash, files, git, etc.
-- 📦 **Drop-in Replacement** - Compatible with Claude Code's interface
+- 🔐 **OAuth 2.0 with PKCE** - Secure authentication with your ChatGPT account
+- 💬 **Interactive Chat** - REPL interface for conversations
+- 🔄 **Token Refresh** - Automatic token refresh before expiration
+- 📁 **Compatible Auth Storage** - Uses same `~/.codex/auth.json` format as official CLI
 
-## Prerequisites
+## Requirements
 
+- Active **ChatGPT Plus** or **ChatGPT Pro** subscription
 - Node.js 18+ 
-- A ChatGPT Plus or Pro subscription
-- Git (for version control features)
+- OpenAI account in good standing
 
-## Quick Start
-
-### Installation
+## Installation
 
 ```bash
 # Clone the repository
@@ -30,282 +25,175 @@ cd claude-code-openai
 # Install dependencies
 npm install
 
-# Build the project
+# Build
 npm run build
-```
 
-### Running the CLI
-
-Choose one of these methods:
-
-```bash
-# Method 1: Using npm (recommended)
-npm start
-
-# Method 2: Run directly with node
-node bin/claude-openai
-
-# Method 3: Make executable (Unix/Mac)
+# Make executable
 chmod +x bin/claude-openai
-./bin/claude-openai
 
-# Method 4: Install globally
+# Install globally (optional)
 npm link
-claude-openai
 ```
-
-### First-Time Setup
-
-```bash
-# Start the CLI (will prompt for OAuth login)
-npm start
-
-# Or run the auth command
-node bin/claude-openai auth --login
-```
-
-A browser window will open for ChatGPT authentication. After logging in, your credentials are securely stored locally.
 
 ## Usage
 
-### Interactive Mode
+### Authentication
+
+Login with your ChatGPT account:
 
 ```bash
-# Start interactive chat
-claude-openai
+# Using the CLI
+./bin/claude-openai auth --login
 
-# With a specific model
-claude-openai --model gpt-4-turbo
+# Or if installed globally
+claude-openai auth --login
 ```
 
-### Single Prompt
+This will:
+1. Open your browser to OpenAI's OAuth page
+2. Ask you to sign in with your ChatGPT account
+3. Redirect back to complete authentication
+4. Save tokens to `~/.codex/auth.json`
+
+### Check Authentication Status
 
 ```bash
-# Run a single prompt
-claude-openai "analyze the codebase structure"
-
-# Fix a bug
-claude-openai "fix the null pointer exception in auth.ts"
+./bin/claude-openai auth --status
 ```
 
-### Commands
+### Interactive Chat
 
-| Command | Description |
-|---------|-------------|
-| `auth --login` | Start OAuth login flow |
-| `auth --logout` | Clear stored credentials |
-| `auth --status` | Show authentication status |
-| `test` | Run verification tests |
-| `config` | Configure settings |
+```bash
+./bin/claude-openai chat
+```
 
-### Interactive Commands
+### Logout
 
-Inside the interactive session:
+```bash
+./bin/claude-openai auth --logout
+```
 
-| Command | Description |
-|---------|-------------|
-| `/help` | Show available commands |
-| `/status` | Show connection status |
-| `/clear` | Clear conversation history |
-| `/model <name>` | Change model |
-| `/exit` | Exit the program |
+## API Usage
+
+```typescript
+import { ClaudeCodeOpenAI } from '@modified/claude-code-openai';
+
+// Create client
+const client = new ClaudeCodeOpenAI({
+  model: 'claude-3-5-sonnet-20241022',
+  verbose: true
+});
+
+// Initialize (triggers login if needed)
+await client.initialize();
+
+// Create a message
+const response = await client.createMessage({
+  model: 'claude-3-5-sonnet-20241022',
+  max_tokens: 4096,
+  messages: [
+    { role: 'user', content: 'Hello, how are you?' }
+  ]
+});
+
+console.log(response.content);
+```
+
+## Model Mapping
+
+Claude models are automatically mapped to GPT equivalents:
+
+| Claude Model | GPT Model |
+|--------------|-----------|
+| claude-3-opus | o1 |
+| claude-3.7-sonnet | gpt-4o |
+| claude-3.5-sonnet | gpt-4o |
+| claude-3.5-haiku | gpt-4o-mini |
+| claude-3-haiku | gpt-4o-mini |
 
 ## Configuration
-
-### Configuration File
-
-Create `~/.claude-code-openai/config.json`:
-
-```json
-{
-  "provider": "openai_codex",
-  "model": "gpt-4-turbo",
-  "temperature": 0.7,
-  "maxTokens": 4096,
-  "tools": {
-    "bash": {
-      "requireConfirmation": ["rm", "sudo", "chmod"],
-      "timeout": 120000
-    }
-  }
-}
-```
 
 ### Environment Variables
 
 | Variable | Description |
 |----------|-------------|
-| `OPENAI_CLIENT_ID` | Custom OAuth client ID |
-| `USE_OPENAI_CODEX` | Set to 'true' to force OpenAI backend |
+| `OPENAI_CLIENT_ID` | Override OAuth client ID |
+| `CODEX_HOME` | Custom auth file location |
+| `CHATGPT_LOCAL_HOME` | Alternative auth file location |
 
-### Model Mapping
+### Auth File
 
-Claude models are automatically mapped to OpenAI equivalents:
+Tokens are stored in `~/.codex/auth.json` (same location as official Codex CLI):
 
-| Claude Model | OpenAI Model |
-|--------------|--------------|
-| claude-3-7-sonnet | gpt-4-turbo |
-| claude-3-5-sonnet | gpt-4-turbo |
-| claude-3-5-haiku | gpt-3.5-turbo |
-| claude-3-opus | gpt-4o |
-
-## Architecture
-
-```
-┌──────────────────────────────────────────────┐
-│                 CLI Layer                     │
-├──────────────────────────────────────────────┤
-│  ┌─────────────┐  ┌───────────────────────┐  │
-│  │ Auth Module │  │    Config Manager     │  │
-│  │ (OpenAI     │  │                       │  │
-│  │  OAuth)     │  │                       │  │
-│  └──────┬──────┘  └───────────────────────┘  │
-│         │                                     │
-│  ┌──────▼──────────────────────────────────┐ │
-│  │           API Client Layer               │ │
-│  │  - Message format transformation         │ │
-│  │  - Tool calling conversion               │ │
-│  │  - Streaming response handling           │ │
-│  └─────────────────────────────────────────┘ │
-│                                              │
-│  ┌─────────────────────────────────────────┐ │
-│  │            Tool System                   │ │
-│  │  Bash │ Files │ Git │ LSP │ Web │ etc   │ │
-│  └─────────────────────────────────────────┘ │
-└──────────────────────────────────────────────┘
-```
-
-## Tool System Compatibility
-
-The tool calling system adapts between Claude's XML-style and OpenAI's JSON format:
-
-### Claude Format (Input)
-```xml
-<tool_use>
-  <name>Bash</name>
-  <input>
-    <command>git status</command>
-  </input>
-</tool_use>
-```
-
-### OpenAI Format (Translated)
 ```json
 {
-  "type": "function",
-  "function": {
-    "name": "Bash",
-    "arguments": "{\"command\": \"git status\"}"
-  }
+  "tokens": {
+    "access_token": "...",
+    "refresh_token": "...",
+    "id_token": "...",
+    "account_id": "..."
+  },
+  "last_refresh": "2024-01-15T10:30:00.000Z"
 }
 ```
 
 ## Troubleshooting
 
-### Authentication Issues
+### "Not authenticated" error
 
-**Problem**: "Authentication timeout"
+Run the login command:
 ```bash
-# Ensure port 8765 is available
-lsof -i :8765
-# Or change the port
-export OAUTH_REDIRECT_PORT=9000
+./bin/claude-openai auth --login
 ```
 
-**Problem**: "Token refresh failed"
+### "Token exchange failed" error
+
+This usually means:
+1. Your subscription may have expired
+2. There's a network connectivity issue
+3. OpenAI's OAuth service is experiencing issues
+
+Try logging out and back in:
 ```bash
-# Re-authenticate
-claude-openai auth --logout
-claude-openai auth --login
+./bin/claude-openai auth --logout
+./bin/claude-openai auth --login
 ```
 
-### API Issues
+### Browser doesn't open
 
-**Problem**: "Model not available"
-- Verify your ChatGPT subscription includes API access
-- Check if your account has GPT-4 access
+The CLI prints the OAuth URL. Copy and paste it into your browser manually.
 
-**Problem**: "Tool call format error"
-- Some complex tools may not translate perfectly
-- Try rephrasing your request
+### "Port in use" error
 
-## Development
+The CLI tries ports 1455-1499. If all are in use, close other applications or wait a moment.
 
-### Build from Source
+## Technical Details
 
-```bash
-# Install dependencies
-npm install
+### OAuth Flow
 
-# Build TypeScript
-npm run build
+1. **PKCE Challenge Generation**: Creates a secure code verifier and challenge
+2. **Authorization Request**: Opens browser with OAuth parameters
+3. **Callback Server**: Starts local HTTP server on port 1455-1499
+4. **Code Exchange**: Exchanges authorization code for tokens
+5. **Account ID Extraction**: Extracts ChatGPT account ID from ID token
 
-# Run in development mode
-npm run dev
-```
+### API Endpoints
 
-### Run Tests
+| Purpose | Endpoint |
+|---------|----------|
+| Authorization | `https://auth.openai.com/authorize` |
+| Token Exchange | `https://auth.openai.com/oauth/token` |
+| Codex API | `https://chatgpt.com/backend-api/codex/responses` |
 
-```bash
-npm run test
-```
+## Related Projects
 
-### Project Structure
-
-```
-claude-code-openai/
-├── src/
-│   ├── index.ts          # Main exports
-│   ├── cli.ts            # CLI entry point
-│   ├── auth/
-│   │   └── openai-codex-auth.ts
-│   ├── api/
-│   │   └── openai-client.ts
-│   ├── tools/
-│   │   └── format-adapter.ts
-│   └── ...
-├── bin/
-│   └── claude-openai
-├── package.json
-├── tsconfig.json
-└── README.md
-```
-
-## Legal Considerations
-
-⚠️ **Important Disclaimers**:
-
-1. **Terms of Service**: This project involves reverse-engineering proprietary software, which may violate Anthropic's Terms of Service.
-
-2. **OAuth Client ID**: Using OpenAI's OAuth bridge without authorization may violate OpenAI's terms.
-
-3. **No Warranty**: This software is provided "as is" without warranty of any kind.
-
-4. **Account Risk**: Using this modified CLI may result in account suspension by Anthropic or OpenAI.
-
-5. **Security**: Modified authentication code could pose security risks. Audit before use.
-
-## Alternatives
-
-Consider these officially supported alternatives:
-
-| Project | Description |
-|---------|-------------|
-| [OpenCode](https://github.com/anomalyco/opencode) | Open-source CLI with native Codex OAuth |
-| [Official Codex CLI](https://github.com/openai/codex) | OpenAI's official CLI |
-| [Aider](https://github.com/Aider-AI/aider) | Multi-provider AI coding assistant |
-
-## Contributing
-
-This is a research project. Contributions that improve compatibility, documentation, or testing are welcome. Please ensure you have legal rights to contribute any code.
+- [OpenAI Codex CLI](https://github.com/openai/codex) - Official CLI
+- [openai-oauth](https://github.com/EvanZhouDev/openai-oauth) - OAuth implementation reference
 
 ## License
 
-UNLICENSED - For educational and research purposes only.
+MIT
 
-## Acknowledgments
+## Disclaimer
 
-- [Anthropic](https://www.anthropic.com/) for Claude Code
-- [OpenAI](https://openai.com/) for the Codex OAuth bridge
-- [Geoffrey Huntley](https://github.com/ghuntley) for deobfuscation research
-- [OpenCode](https://github.com/anomalyco/opencode) for OAuth reference implementation
+This project is not affiliated with or endorsed by OpenAI or Anthropic. Use at your own discretion and in compliance with OpenAI's Terms of Service.
