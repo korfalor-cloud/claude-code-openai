@@ -24,7 +24,7 @@ A modified version of the Anthropic Claude Code CLI that supports **OpenAI Codex
 
 ```bash
 # Clone the repository
-git clone https://github.com/YOUR_FORK/claude-code-openai.git
+git clone https://github.com/korfalor-cloud/claude-code-openai.git
 cd claude-code-openai
 
 # Install dependencies
@@ -34,17 +34,37 @@ npm install
 npm run build
 ```
 
+### Running the CLI
+
+Choose one of these methods:
+
+```bash
+# Method 1: Using npm (recommended)
+npm start
+
+# Method 2: Run directly with node
+node bin/claude-openai
+
+# Method 3: Make executable (Unix/Mac)
+chmod +x bin/claude-openai
+./bin/claude-openai
+
+# Method 4: Install globally
+npm link
+claude-openai
+```
+
 ### First-Time Setup
 
 ```bash
 # Start the CLI (will prompt for OAuth login)
-./bin/claude-openai
+npm start
 
-# Or explicitly login first
-./bin/claude-openai auth --login
+# Or run the auth command
+node bin/claude-openai auth --login
 ```
 
-A browser window will open for ChatGPT authentication. After logging in, your credentials are securely stored in your system keychain.
+A browser window will open for ChatGPT authentication. After logging in, your credentials are securely stored locally.
 
 ## Usage
 

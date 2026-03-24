@@ -14,7 +14,8 @@
   "scripts": {
     "build": "tsc",
     "start": "node dist/cli.js",
-    "dev": "tsx src/cli.ts"
+    "dev": "tsx src/cli.ts",
+    "postinstall": "node -e \"require('fs').chmodSync('bin/claude-openai', 0o755)\""
   },
   "dependencies": {
     "chalk": "^5.3.0",
