@@ -1,0 +1,3 @@
+#!/usr/bin/env node
+// Claude Code OpenAI - CLI Entry Point
+import('../dist/cli.js');

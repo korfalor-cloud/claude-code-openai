@@ -1,0 +1,41 @@
+{
+  "name": "@modified/claude-code-openai",
+  "version": "0.1.0",
+  "description": "Claude Code CLI modified to support OpenAI Codex OAuth authentication",
+  "author": "Modified from Anthropic's Claude Code",
+  "license": "UNLICENSED",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "claude-openai": "./bin/claude-openai"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/cli.js",
+    "dev": "tsx src/cli.ts"
+  },
+  "dependencies": {
+    "chalk": "^5.3.0",
+    "commander": "^12.0.0",
+    "open": "^10.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "typescript": "^5.3.3",
+    "tsx": "^4.7.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "claude",
+    "openai",
+    "codex",
+    "cli",
+    "ai",
+    "coding-assistant",
+    "oauth"
+  ]
+}
